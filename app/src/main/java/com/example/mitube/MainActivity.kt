@@ -28,7 +28,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NewPipe.init(AppDownloader())
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App() } } }
+        setContent {
+            MaterialTheme {
+                Surface(Modifier.fillMaxSize()) { App() }
+            }
+        }
     }
 }
 
@@ -40,7 +44,6 @@ private suspend fun search(q: String): List<StreamInfoItem> = withContext(Dispat
 
 private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
     val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-    // videoStreams = streams con audio y vídeo juntos (calidad limitada, normalmente <=720p)
     info.videoStreams.maxByOrNull { it.height }?.content
         ?: info.hlsUrl.takeIf { it.isNotEmpty() }
         ?: error("No hay stream reproducible")
@@ -101,7 +104,7 @@ fun App() {
                     Text(item.name, style = MaterialTheme.typography.titleSmall)
                     Text(item.uploaderName ?: "", style = MaterialTheme.typography.bodySmall)
                 }
-                HorizontalDivider()
+                Divider()
             }
         }
     }
