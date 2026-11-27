@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NewPipe.init(AppDownloader())
-        setContent { MaterialTheme { App() } }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App() } } }
     }
 }
 
