@@ -3,19 +3,31 @@ package com.example.mitube
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,6 +35,8 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+private val PlayGreen = Color(0xFF1DB954)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,8 +64,30 @@ private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatcher
 }
 
 @Composable
+fun AppTitle() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier
+                .size(36.dp)
+                .background(PlayGreen, RoundedCornerShape(8.dp))
+                .padding(4.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "MiTube",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
 fun App() {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val player = remember { ExoPlayer.Builder(ctx).build() }
     DisposableEffect(Unit) { onDispose { player.release() } }
@@ -61,7 +97,15 @@ fun App() {
     var status by remember { mutableStateOf("") }
     var playing by remember { mutableStateOf(false) }
 
+    // Mantiene la pantalla encendida mientras hay un vídeo en reproducción.
+    DisposableEffect(playing) {
+        view.keepScreenOn = playing
+        onDispose { view.keepScreenOn = false }
+    }
+
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(12.dp)) {
+        AppTitle()
+        Spacer(Modifier.height(8.dp))
         if (playing) {
             AndroidView(
                 factory = { PlayerView(it).apply { this.player = player } },
@@ -88,7 +132,7 @@ fun App() {
         if (status.isNotEmpty()) Text(status, Modifier.padding(8.dp))
         LazyColumn {
             items(results) { item ->
-                Column(
+                Row(
                     Modifier.fillMaxWidth().clickable {
                         scope.launch {
                             status = "Cargando vídeo…"
@@ -99,10 +143,33 @@ fun App() {
                                 playing = true; ""
                             } catch (e: Exception) { "Error: ${e.message}" }
                         }
-                    }.padding(vertical = 8.dp)
+                    }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall)
-                    Text(item.uploaderName ?: "", style = MaterialTheme.typography.bodySmall)
+                    AsyncImage(
+                        model = item.thumbnails.maxByOrNull { it.height }?.url,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(128.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            item.uploaderName ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Divider()
             }
