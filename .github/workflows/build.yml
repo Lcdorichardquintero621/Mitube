@@ -14,7 +14,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - run: gradle assembleDebug -Pandroid.useAndroidX=true
+      - name: Compilar APK
+        run: |
+          for i in 1 2 3; do
+            gradle assembleDebug \
+              -Pandroid.useAndroidX=true \
+              -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
+              && exit 0
+            echo "Intento $i falló, espero 60s"
+            sleep 60
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: MiTube-debug-apk
