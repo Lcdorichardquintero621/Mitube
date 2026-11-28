@@ -1,6 +1,7 @@
 package com.example.mitube
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -58,6 +59,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -106,6 +109,84 @@ private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatcher
     info.videoStreams.maxByOrNull { it.height }?.content
         ?: info.hlsUrl.takeIf { it.isNotEmpty() }
         ?: error("No hay stream reproducible")
+}
+
+private data class HistoryItem(
+    val title: String,
+    val url: String,
+    val thumb: String?,
+    val uploader: String
+)
+
+private fun loadHistory(ctx: Context): List<HistoryItem> {
+    return try {
+        val raw = ctx.getSharedPreferences("mitube", Context.MODE_PRIVATE)
+            .getString("history", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            HistoryItem(
+                title = o.getString("t"),
+                url = o.getString("u"),
+                thumb = o.optString("i").takeIf { it.isNotEmpty() },
+                uploader = o.optString("a")
+            )
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveHistory(ctx: Context, list: List<HistoryItem>) {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(
+            JSONObject()
+                .put("t", it.title)
+                .put("u", it.url)
+                .put("i", it.thumb ?: "")
+                .put("a", it.uploader)
+        )
+    }
+    ctx.getSharedPreferences("mitube", Context.MODE_PRIVATE)
+        .edit().putString("history", arr.toString()).apply()
+}
+
+@Composable
+private fun VideoRow(title: String, uploader: String, thumb: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(
+            model = thumb,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .width(128.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                uploader,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    Divider()
 }
 
 @Composable
@@ -188,6 +269,7 @@ fun App() {
     var status by remember { mutableStateOf("") }
     var fullscreenFlag by rememberSaveable { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(exo.isPlaying) }
+    var history by remember { mutableStateOf(loadHistory(ctx)) }
 
     val full = PlayerState.hasVideo && (fullscreenFlag || isLandscape)
 
@@ -274,17 +356,20 @@ fun App() {
         }
     }
 
-    fun playItem(item: StreamInfoItem) {
+    fun playVideo(title: String, url: String, thumb: String?, uploader: String) {
         scope.launch {
             status = "Cargando vídeo…"
             status = try {
-                val url = streamUrl(item.url)
-                exo.setMediaItem(MediaItem.fromUri(url))
+                val stream = streamUrl(url)
+                exo.setMediaItem(MediaItem.fromUri(stream))
                 exo.prepare()
                 exo.play()
-                PlayerState.title = item.name
-                PlayerState.link = item.url
+                PlayerState.title = title
+                PlayerState.link = url
                 PlayerState.hasVideo = true
+                val entry = HistoryItem(title, url, thumb, uploader)
+                history = (listOf(entry) + history.filter { it.url != url }).take(30)
+                saveHistory(ctx, history)
                 ""
             } catch (e: Exception) {
                 "Error: ${e.message}"
@@ -356,42 +441,49 @@ fun App() {
                 Divider()
             }
 
-            // Resultados con miniaturas
-            LazyColumn {
-                items(PlayerState.results) { item ->
+            // Historial (si no hay búsqueda) o resultados
+            val showHistory = PlayerState.results.isEmpty() || query.isBlank()
+            if (showHistory) {
+                if (history.isNotEmpty()) {
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { playItem(item) }
-                            .padding(vertical = 8.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(
-                            model = item.thumbnails.maxByOrNull { it.height }?.url,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(128.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(8.dp))
+                        Text(
+                            "Visto recientemente",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                item.uploaderName ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        TextButton(onClick = {
+                            history = emptyList()
+                            saveHistory(ctx, history)
+                        }) { Text("Borrar") }
+                    }
+                    LazyColumn {
+                        items(history) { h ->
+                            VideoRow(h.title, h.uploader, h.thumb) {
+                                playVideo(h.title, h.url, h.thumb, h.uploader)
+                            }
                         }
                     }
-                    Divider()
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Busca un vídeo para empezar")
+                    }
+                }
+            } else {
+                LazyColumn {
+                    items(PlayerState.results) { item ->
+                        val thumb = item.thumbnails.maxByOrNull { it.height }?.url
+                        val uploader = item.uploaderName ?: ""
+                        VideoRow(item.name, uploader, thumb) {
+                            playVideo(item.name, item.url, thumb, uploader)
+                        }
+                    }
                 }
             }
         }
