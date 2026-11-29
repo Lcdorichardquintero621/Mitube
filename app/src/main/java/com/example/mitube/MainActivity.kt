@@ -73,6 +73,8 @@ private object PlayerState {
     var player: ExoPlayer? = null
     var results by mutableStateOf<List<StreamInfoItem>>(emptyList())
     var hasVideo by mutableStateOf(false)
+    var home by mutableStateOf<List<StreamInfoItem>>(emptyList())
+    var homeLoading by mutableStateOf(false)
     var title by mutableStateOf("")
     var link by mutableStateOf("")
 }
@@ -102,6 +104,28 @@ private suspend fun search(q: String): List<StreamInfoItem> = withContext(Dispat
     val ex = ServiceList.YouTube.getSearchExtractor(q)
     ex.fetchPage()
     ex.initialPage.items.filterIsInstance<StreamInfoItem>()
+}
+
+private suspend fun loadHome(): List<StreamInfoItem> = withContext(Dispatchers.IO) {
+    try {
+        val ex = ServiceList.YouTube.kioskList.defaultKioskExtractor
+        ex.fetchPage()
+        val items = ex.initialPage.items.filterIsInstance<StreamInfoItem>()
+        if (items.isNotEmpty()) return@withContext items
+    } catch (e: Exception) {
+        // Si "Tendencias" no está disponible, se usa la búsqueda de abajo
+    }
+    val se = ServiceList.YouTube.getSearchExtractor("éxitos más escuchados")
+    se.fetchPage()
+    se.initialPage.items.filterIsInstance<StreamInfoItem>().sortedByDescending { it.viewCount }
+}
+
+private fun viewsText(n: Long): String = when {
+    n < 0 -> ""
+    n >= 1_000_000_000 -> " · %.1f mil M vistas".format(n / 1e9)
+    n >= 1_000_000 -> " · %.1f M vistas".format(n / 1e6)
+    n >= 1_000 -> " · %.0f K vistas".format(n / 1e3)
+    else -> " · $n vistas"
 }
 
 private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
@@ -190,8 +214,11 @@ private fun VideoRow(title: String, uploader: String, thumb: String?, onClick: (
 }
 
 @Composable
-fun AppLogo() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+fun AppLogo(onClick: () -> Unit) {
+    Row(
+        Modifier.clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Icon(
             imageVector = Icons.Filled.PlayArrow,
             contentDescription = null,
@@ -377,6 +404,29 @@ fun App() {
         }
     }
 
+    fun loadHomeNow() {
+        scope.launch {
+            PlayerState.homeLoading = true
+            PlayerState.home = try {
+                loadHome()
+            } catch (e: Exception) {
+                emptyList()
+            }
+            PlayerState.homeLoading = false
+        }
+    }
+
+    fun goHome() {
+        query = ""
+        PlayerState.results = emptyList()
+        status = ""
+        loadHomeNow()
+    }
+
+    LaunchedEffect(Unit) {
+        if (PlayerState.home.isEmpty()) loadHomeNow()
+    }
+
     BackHandler(enabled = full) { exitFull() }
 
     if (full) {
@@ -391,7 +441,7 @@ fun App() {
     } else {
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(12.dp)) {
             // 1) Logo arriba a la izquierda
-            AppLogo()
+            AppLogo { goHome() }
             Spacer(Modifier.height(10.dp))
 
             // 2) Buscador
@@ -441,38 +491,50 @@ fun App() {
                 Divider()
             }
 
-            // Historial (si no hay búsqueda) o resultados
-            val showHistory = PlayerState.results.isEmpty() || query.isBlank()
-            if (showHistory) {
-                if (history.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            // Inicio (más vistos + historial) o resultados de búsqueda
+            val showHome = PlayerState.results.isEmpty() || query.isBlank()
+            if (showHome) {
+                LazyColumn {
+                    item {
                         Text(
-                            "Visto recientemente",
-                            modifier = Modifier.weight(1f),
+                            if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                            modifier = Modifier.padding(vertical = 6.dp),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        TextButton(onClick = {
-                            history = emptyList()
-                            saveHistory(ctx, history)
-                        }) { Text("Borrar") }
                     }
-                    LazyColumn {
+                    if (!PlayerState.homeLoading && PlayerState.home.isEmpty()) {
+                        item {
+                            Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                        }
+                    }
+                    items(PlayerState.home) { v ->
+                        val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                        val up = v.uploaderName ?: ""
+                        VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
+                            playVideo(v.name, v.url, thumb, up)
+                        }
+                    }
+                    if (history.isNotEmpty()) {
+                        item {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Visto recientemente",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                TextButton(onClick = {
+                                    history = emptyList()
+                                    saveHistory(ctx, history)
+                                }) { Text("Borrar") }
+                            }
+                        }
                         items(history) { h ->
                             VideoRow(h.title, h.uploader, h.thumb) {
                                 playVideo(h.title, h.url, h.thumb, h.uploader)
                             }
                         }
-                    }
-                } else {
-                    Box(
-                        Modifier.fillMaxWidth().padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Busca un vídeo para empezar")
                     }
                 }
             } else {
@@ -480,7 +542,7 @@ fun App() {
                     items(PlayerState.results) { item ->
                         val thumb = item.thumbnails.maxByOrNull { it.height }?.url
                         val uploader = item.uploaderName ?: ""
-                        VideoRow(item.name, uploader, thumb) {
+                        VideoRow(item.name, uploader + viewsText(item.viewCount), thumb) {
                             playVideo(item.name, item.url, thumb, uploader)
                         }
                     }
