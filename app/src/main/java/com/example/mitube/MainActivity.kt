@@ -1,9 +1,11 @@
 package com.example.mitube
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
@@ -12,9 +14,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +81,8 @@ private object PlayerState {
     var player: ExoPlayer? = null
     var results by mutableStateOf<List<StreamInfoItem>>(emptyList())
     var hasVideo by mutableStateOf(false)
+    var related by mutableStateOf<List<StreamInfoItem>>(emptyList())
+    val played = mutableSetOf<String>()
     var home by mutableStateOf<List<StreamInfoItem>>(emptyList())
     var homeLoading by mutableStateOf(false)
     var title by mutableStateOf("")
@@ -128,11 +138,14 @@ private fun viewsText(n: Long): String = when {
     else -> " · $n vistas"
 }
 
-private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
+private class Playable(val stream: String, val related: List<StreamInfoItem>)
+
+private suspend fun loadPlayable(videoUrl: String): Playable = withContext(Dispatchers.IO) {
     val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-    info.videoStreams.maxByOrNull { it.height }?.content
+    val stream = info.videoStreams.maxByOrNull { it.height }?.content
         ?: info.hlsUrl.takeIf { it.isNotEmpty() }
         ?: error("No hay stream reproducible")
+    Playable(stream, info.relatedItems.filterIsInstance<StreamInfoItem>())
 }
 
 private data class HistoryItem(
@@ -211,6 +224,40 @@ private fun VideoRow(title: String, uploader: String, thumb: String?, onClick: (
         }
     }
     Divider()
+}
+
+@Composable
+private fun TvCard(title: String, sub: String, thumb: String?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .then(if (focused) Modifier.border(4.dp, PlayGreen, shape) else Modifier)
+            .padding(8.dp)
+    ) {
+        AsyncImage(
+            model = thumb,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape)
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            sub,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -300,6 +347,16 @@ fun App() {
     // Los "más vistos" solo se muestran si no hay historial o si se pulsa el logo
     var showTrending by rememberSaveable { mutableStateOf(history.isEmpty()) }
     val trendingVisible = showTrending || history.isEmpty()
+    var autoplay by rememberSaveable { mutableStateOf(true) }
+    var tvPlayerOpen by rememberSaveable { mutableStateOf(false) }
+    // Detecta Smart TV / TV box: modo televisión, leanback o equipo sin pantalla táctil
+    val isTv = remember {
+        val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val pm = ctx.packageManager
+        ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
 
     val full = PlayerState.hasVideo && (fullscreenFlag || isLandscape)
 
@@ -390,13 +447,16 @@ fun App() {
         scope.launch {
             status = "Cargando vídeo…"
             status = try {
-                val stream = streamUrl(url)
-                exo.setMediaItem(MediaItem.fromUri(stream))
+                val p = loadPlayable(url)
+                exo.setMediaItem(MediaItem.fromUri(p.stream))
                 exo.prepare()
                 exo.play()
                 PlayerState.title = title
                 PlayerState.link = url
                 PlayerState.hasVideo = true
+                PlayerState.related = p.related
+                PlayerState.played.add(url)
+                if (isTv) tvPlayerOpen = true
                 val entry = HistoryItem(title, url, thumb, uploader)
                 history = (listOf(entry) + history.filter { it.url != url }).take(30)
                 saveHistory(ctx, history)
@@ -431,9 +491,134 @@ fun App() {
         if (trendingVisible && PlayerState.home.isEmpty()) loadHomeNow()
     }
 
-    BackHandler(enabled = full) { exitFull() }
+    fun playNext() {
+        val next = PlayerState.related.firstOrNull { it.url !in PlayerState.played && it.duration > 0 }
+        if (next == null) {
+            status = "No hay más vídeos relacionados"
+            return
+        }
+        playVideo(
+            next.name,
+            next.url,
+            next.thumbnails.maxByOrNull { it.height }?.url,
+            next.uploaderName ?: ""
+        )
+    }
 
-    if (full) {
+    // Al terminar un vídeo, pasa al siguiente relacionado (si "Auto" está activado)
+    DisposableEffect(exo) {
+        val endListener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && autoplay) playNext()
+            }
+        }
+        exo.addListener(endListener)
+        onDispose { exo.removeListener(endListener) }
+    }
+
+    BackHandler(enabled = full && !isTv) { exitFull() }
+    BackHandler(enabled = isTv && tvPlayerOpen) {
+        exo.stop()
+        tvPlayerOpen = false
+    }
+
+    if (isTv) {
+        if (tvPlayerOpen) {
+            // Reproductor a pantalla completa; el mando controla con las flechas y OK
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(
+                    factory = { c ->
+                        PlayerView(c).apply {
+                            this.player = exo
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            post { requestFocus() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            val tvShowHome = PlayerState.results.isEmpty() || query.isBlank()
+            Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 27.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppLogo { goHome() }
+                    Spacer(Modifier.width(32.dp))
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Buscar") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { doSearch() })
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { doSearch() }) { Text("Ir") }
+                }
+                if (status.isNotEmpty()) Text(status, Modifier.padding(8.dp))
+                Spacer(Modifier.height(12.dp))
+
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 260.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (tvShowHome) {
+                        if (trendingVisible) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            gridItems(PlayerState.home) { v ->
+                                val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                                val up = v.uploaderName ?: ""
+                                TvCard(v.name, up + viewsText(v.viewCount), thumb) {
+                                    playVideo(v.name, v.url, thumb, up)
+                                }
+                            }
+                        }
+                        if (history.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Visto recientemente",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    TextButton(onClick = {
+                                        history = emptyList()
+                                        saveHistory(ctx, history)
+                                    }) { Text("Borrar") }
+                                }
+                            }
+                            gridItems(history) { h ->
+                                TvCard(h.title, h.uploader, h.thumb) {
+                                    playVideo(h.title, h.url, h.thumb, h.uploader)
+                                }
+                            }
+                        }
+                    } else {
+                        gridItems(PlayerState.results) { r ->
+                            val thumb = r.thumbnails.maxByOrNull { it.height }?.url
+                            val up = r.uploaderName ?: ""
+                            TvCard(r.name, up + viewsText(r.viewCount), thumb) {
+                                playVideo(r.name, r.url, thumb, up)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (full) {
         PlayerBox(
             exo = exo,
             full = true,
@@ -488,6 +673,8 @@ fun App() {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Text("Auto", fontSize = 12.sp)
+                    Switch(checked = autoplay, onCheckedChange = { autoplay = it })
                     IconButton(onClick = { shareLink() }) {
                         Icon(Icons.Filled.Share, contentDescription = "Compartir enlace")
                     }
