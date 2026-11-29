@@ -281,11 +281,19 @@ fun App(windowState: WindowState) {
             status = try {
                 val stream = streamUrl(url)
                 if (comp == null) error("VLC no está instalado")
-                comp.mediaPlayer().media().play(stream, ":http-user-agent=$UA")
-                comp.mediaPlayer().audio().setVolume(volume)
+                // 1) mostrar el panel del reproductor y esperar a que exista en pantalla
                 title = t
                 link = url
                 hasVideo = true
+                var tries = 0
+                while (!comp.isDisplayable && tries < 50) {
+                    delay(100)
+                    tries++
+                }
+                if (!comp.isDisplayable) error("No se pudo preparar el reproductor")
+                // 2) ahora sí, reproducir
+                comp.mediaPlayer().media().play(stream, ":http-user-agent=$UA")
+                comp.mediaPlayer().audio().setVolume(volume)
                 val entry = HistoryItem(t, url, thumb, uploader)
                 history = (listOf(entry) + history.filter { it.url != url }).take(30)
                 saveHistory(history)
