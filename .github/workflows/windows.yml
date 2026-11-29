@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -27,11 +27,41 @@ jobs:
         working-directory: desktop
         run: gradle createDistributable --no-daemon --stacktrace
 
-      - name: Comprimir
+      - name: Comprimir version portable
         shell: pwsh
-        run: Compress-Archive -Path desktop/build/compose/binaries/main/app/MiTube -DestinationPath MiTube-Windows.zip
+        run: Compress-Archive -Path desktop/build/compose/binaries/main/app/MiTube -DestinationPath MiTube-Portable.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MiTube-Windows
-          path: MiTube-Windows.zip
+          name: MiTube-Portable
+          path: MiTube-Portable.zip
+
+      - name: Instalar WiX (necesario para el instalador)
+        shell: pwsh
+        run: |
+          choco install wixtoolset --no-progress -y
+          $wix = Get-ChildItem "C:\Program Files (x86)" -Directory -Filter "WiX Toolset*" | Select-Object -First 1
+          if ($null -eq $wix) { throw "No se encontro WiX Toolset" }
+          "$($wix.FullName)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Crear instalador MSI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path installer | Out-Null
+          jpackage --type msi `
+            --app-image desktop/build/compose/binaries/main/app/MiTube `
+            --name MiTube `
+            --app-version 1.0.0 `
+            --vendor MiTube `
+            --dest installer `
+            --icon desktop/icons/mitube.ico `
+            --win-shortcut `
+            --win-shortcut-prompt `
+            --win-menu `
+            --win-dir-chooser `
+            --win-upgrade-uuid 7a2f6c1e-4b6d-4c1a-9a53-3d8f6f0b2e11
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiTube-Instalador
+          path: installer/*.msi
