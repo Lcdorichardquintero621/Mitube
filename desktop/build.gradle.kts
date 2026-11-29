@@ -28,6 +28,7 @@ compose.desktop {
             windows {
                 menu = true
                 shortcut = true
+                iconFile.set(project.file("icons/mitube.ico"))
             }
         }
     }

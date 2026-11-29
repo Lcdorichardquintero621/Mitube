@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.loadImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,6 +53,8 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
+import uk.co.caprica.vlcj.player.base.MediaPlayer
+import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 import java.io.File
 import java.net.URL
@@ -127,11 +131,14 @@ private suspend fun search(q: String): List<StreamInfoItem> = withContext(Dispat
     ex.initialPage.items.filterIsInstance<StreamInfoItem>()
 }
 
-private suspend fun streamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
+private class Playable(val stream: String, val related: List<StreamInfoItem>)
+
+private suspend fun loadPlayable(videoUrl: String): Playable = withContext(Dispatchers.IO) {
     val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-    info.videoStreams.maxByOrNull { it.height }?.content
+    val stream = info.videoStreams.maxByOrNull { it.height }?.content
         ?: info.hlsUrl.takeIf { it.isNotEmpty() }
         ?: error("No hay stream reproducible")
+    Playable(stream, info.relatedItems.filterIsInstance<StreamInfoItem>())
 }
 
 private fun fmt(ms: Long): String {
@@ -246,6 +253,10 @@ fun App(windowState: WindowState) {
     var lengthMs by remember { mutableStateOf(0L) }
     var seeking by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(100) }
+    var related by remember { mutableStateOf<List<StreamInfoItem>>(emptyList()) }
+    var autoplay by remember { mutableStateOf(true) }
+    var copied by remember { mutableStateOf(false) }
+    val played = remember { mutableSetOf<String>() }
 
     val full = windowState.placement == WindowPlacement.Fullscreen
 
@@ -279,7 +290,7 @@ fun App(windowState: WindowState) {
         scope.launch {
             status = "Cargando vídeo…"
             status = try {
-                val stream = streamUrl(url)
+                val p = loadPlayable(url)
                 if (comp == null) error("VLC no está instalado")
                 // 1) mostrar el panel del reproductor y esperar a que exista en pantalla
                 title = t
@@ -292,8 +303,10 @@ fun App(windowState: WindowState) {
                 }
                 if (!comp.isDisplayable) error("No se pudo preparar el reproductor")
                 // 2) ahora sí, reproducir
-                comp.mediaPlayer().media().play(stream, ":http-user-agent=$UA")
+                comp.mediaPlayer().media().play(p.stream, ":http-user-agent=$UA")
                 comp.mediaPlayer().audio().setVolume(volume)
+                related = p.related
+                played.add(url)
                 val entry = HistoryItem(t, url, thumb, uploader)
                 history = (listOf(entry) + history.filter { it.url != url }).take(30)
                 saveHistory(history)
@@ -310,6 +323,34 @@ fun App(windowState: WindowState) {
 
     fun toggleFull() {
         windowState.placement = if (full) WindowPlacement.Floating else WindowPlacement.Fullscreen
+    }
+
+    fun playNext() {
+        val next = related.firstOrNull { it.url !in played && it.duration > 0 }
+        if (next == null) {
+            status = "No hay más vídeos relacionados"
+            return
+        }
+        playVideo(
+            next.name,
+            next.url,
+            next.thumbnails.maxByOrNull { it.height }?.url,
+            next.uploaderName ?: ""
+        )
+    }
+
+    // Cuando termina un vídeo, pasa al siguiente relacionado (si "Auto" está activado)
+    DisposableEffect(comp) {
+        val listener = object : MediaPlayerEventAdapter() {
+            override fun finished(mediaPlayer: MediaPlayer) {
+                scope.launch {
+                    delay(300)
+                    if (autoplay) playNext()
+                }
+            }
+        }
+        comp?.mediaPlayer()?.events()?.addMediaPlayerEventListener(listener)
+        onDispose { comp?.mediaPlayer()?.events()?.removeMediaPlayerEventListener(listener) }
     }
 
     val contentColor = if (full) Color.White else MaterialTheme.colorScheme.onBackground
@@ -427,6 +468,9 @@ fun App(windowState: WindowState) {
                                 contentDescription = "Pausa / Reproducir"
                             )
                         }
+                        IconButton(onClick = { playNext() }) {
+                            Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente vídeo")
+                        }
                         Text("${fmt(timeMs)} / ${fmt(lengthMs)}", fontSize = 13.sp)
                         val maxValue = maxOf(lengthMs, 1L).toFloat()
                         Slider(
@@ -472,9 +516,19 @@ fun App(windowState: WindowState) {
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text("Auto", fontSize = 12.sp)
+                            Switch(checked = autoplay, onCheckedChange = { autoplay = it })
+                            Spacer(Modifier.width(8.dp))
+                            if (copied) {
+                                Text("Enlace copiado ✓", color = PlayGreen, fontSize = 13.sp)
+                            }
                             IconButton(onClick = {
                                 clipboard.setText(AnnotatedString(link))
-                                status = "Enlace copiado"
+                                copied = true
+                                scope.launch {
+                                    delay(2500)
+                                    copied = false
+                                }
                             }) {
                                 Icon(Icons.Filled.Share, contentDescription = "Copiar enlace")
                             }
@@ -496,6 +550,7 @@ fun main() {
                 exitApplication()
             },
             title = "MiTube",
+            icon = painterResource("mitube.png"),
             state = windowState,
             onKeyEvent = { e ->
                 if (e.key == Key.Escape && e.type == KeyEventType.KeyDown &&
