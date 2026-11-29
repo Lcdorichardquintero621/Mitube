@@ -273,6 +273,9 @@ fun App(windowState: WindowState) {
     var title by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(loadHistory()) }
+    // Los "más vistos" solo se muestran si no hay historial o si se pulsa el logo
+    var showTrending by remember { mutableStateOf(history.isEmpty()) }
+    val trendingVisible = showTrending || history.isEmpty()
     var playing by remember { mutableStateOf(false) }
     var timeMs by remember { mutableStateOf(0L) }
     var lengthMs by remember { mutableStateOf(0L) }
@@ -365,13 +368,16 @@ fun App(windowState: WindowState) {
     }
 
     fun goHome() {
+        showTrending = true
         query = ""
         results = emptyList()
         status = ""
         loadHomeNow()
     }
 
-    LaunchedEffect(Unit) { loadHomeNow() }
+    LaunchedEffect(trendingVisible) {
+        if (trendingVisible && home.isEmpty()) loadHomeNow()
+    }
 
     fun playNext() {
         val next = related.firstOrNull { it.url !in played && it.duration > 0 }
@@ -439,28 +445,30 @@ fun App(windowState: WindowState) {
                     if (status.isNotEmpty()) Text(status, Modifier.padding(8.dp))
                     Spacer(Modifier.height(8.dp))
 
-                    // Inicio (más vistos + historial) o resultados de búsqueda
+                    // Inicio (más vistos solo si no hay historial o al pulsar el logo) o resultados de búsqueda
                     val showHome = results.isEmpty() || query.isBlank()
                     if (showHome) {
                         LazyColumn {
-                            item {
-                                Text(
-                                    if (homeLoading) "Más vistos (cargando…)" else "Más vistos",
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (!homeLoading && home.isEmpty()) {
+                            if (trendingVisible) {
                                 item {
-                                    Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                                    Text(
+                                        if (homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                            }
-                            items(home) { v ->
-                                val thumb = v.thumbnails.maxByOrNull { it.height }?.url
-                                val up = v.uploaderName ?: ""
-                                VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
-                                    playVideo(v.name, v.url, thumb, up)
+                                if (!homeLoading && home.isEmpty()) {
+                                    item {
+                                        Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                                    }
+                                }
+                                items(home) { v ->
+                                    val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                                    val up = v.uploaderName ?: ""
+                                    VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
+                                        playVideo(v.name, v.url, thumb, up)
+                                    }
                                 }
                             }
                             if (history.isNotEmpty()) {
