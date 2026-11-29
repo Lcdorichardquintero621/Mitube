@@ -297,6 +297,9 @@ fun App() {
     var fullscreenFlag by rememberSaveable { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(exo.isPlaying) }
     var history by remember { mutableStateOf(loadHistory(ctx)) }
+    // Los "más vistos" solo se muestran si no hay historial o si se pulsa el logo
+    var showTrending by rememberSaveable { mutableStateOf(history.isEmpty()) }
+    val trendingVisible = showTrending || history.isEmpty()
 
     val full = PlayerState.hasVideo && (fullscreenFlag || isLandscape)
 
@@ -417,14 +420,15 @@ fun App() {
     }
 
     fun goHome() {
+        showTrending = true
         query = ""
         PlayerState.results = emptyList()
         status = ""
         loadHomeNow()
     }
 
-    LaunchedEffect(Unit) {
-        if (PlayerState.home.isEmpty()) loadHomeNow()
+    LaunchedEffect(trendingVisible) {
+        if (trendingVisible && PlayerState.home.isEmpty()) loadHomeNow()
     }
 
     BackHandler(enabled = full) { exitFull() }
@@ -491,28 +495,30 @@ fun App() {
                 Divider()
             }
 
-            // Inicio (más vistos + historial) o resultados de búsqueda
+            // Inicio (más vistos solo si no hay historial o al pulsar el logo) o resultados de búsqueda
             val showHome = PlayerState.results.isEmpty() || query.isBlank()
             if (showHome) {
                 LazyColumn {
-                    item {
-                        Text(
-                            if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
-                            modifier = Modifier.padding(vertical = 6.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    if (!PlayerState.homeLoading && PlayerState.home.isEmpty()) {
+                    if (trendingVisible) {
                         item {
-                            Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                            Text(
+                                if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
-                    }
-                    items(PlayerState.home) { v ->
-                        val thumb = v.thumbnails.maxByOrNull { it.height }?.url
-                        val up = v.uploaderName ?: ""
-                        VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
-                            playVideo(v.name, v.url, thumb, up)
+                        if (!PlayerState.homeLoading && PlayerState.home.isEmpty()) {
+                            item {
+                                Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                            }
+                        }
+                        items(PlayerState.home) { v ->
+                            val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                            val up = v.uploaderName ?: ""
+                            VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
+                                playVideo(v.name, v.url, thumb, up)
+                            }
                         }
                     }
                     if (history.isNotEmpty()) {
