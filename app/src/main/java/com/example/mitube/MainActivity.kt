@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,6 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -93,6 +96,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NewPipe.init(AppDownloader())
+
+        // Guarda el último error que cierre la app, para mostrarlo al volver a abrirla
+        val prefs = getSharedPreferences("mitube", MODE_PRIVATE)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                prefs.edit()
+                    .putString("last_crash", Log.getStackTraceString(e).take(1800))
+                    .commit()
+            } catch (x: Throwable) {
+                // nada
+            }
+            previous?.uncaughtException(t, e)
+        }
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) { App() }
@@ -437,8 +454,8 @@ fun App() {
             status = try {
                 PlayerState.results = search(query)
                 ""
-            } catch (e: Exception) {
-                "Error: ${e.message}"
+            } catch (e: Throwable) {
+                "Error: ${e.javaClass.simpleName}: ${e.message}"
             }
         }
     }
@@ -461,8 +478,8 @@ fun App() {
                 history = (listOf(entry) + history.filter { it.url != url }).take(30)
                 saveHistory(ctx, history)
                 ""
-            } catch (e: Exception) {
-                "Error: ${e.message}"
+            } catch (e: Throwable) {
+                "Error: ${e.javaClass.simpleName}: ${e.message}"
             }
         }
     }
@@ -472,7 +489,7 @@ fun App() {
             PlayerState.homeLoading = true
             PlayerState.home = try {
                 loadHome()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 emptyList()
             }
             PlayerState.homeLoading = false
@@ -520,6 +537,29 @@ fun App() {
     BackHandler(enabled = isTv && tvPlayerOpen) {
         exo.stop()
         tvPlayerOpen = false
+    }
+
+    // Si la app se cerró por un error la vez anterior, lo muestra aquí
+    val crashPrefs = remember { ctx.getSharedPreferences("mitube", Context.MODE_PRIVATE) }
+    var crashText by remember { mutableStateOf(crashPrefs.getString("last_crash", null)) }
+    if (crashText != null) {
+        AlertDialog(
+            onDismissRequest = { },
+            confirmButton = {
+                TextButton(onClick = {
+                    crashPrefs.edit().remove("last_crash").apply()
+                    crashText = null
+                }) { Text("Entendido") }
+            },
+            title = { Text("La app se cerró por este error") },
+            text = {
+                Text(
+                    crashText ?: "",
+                    fontSize = 12.sp,
+                    modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                )
+            }
+        )
     }
 
     if (isTv) {
