@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mitube"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 3
+        versionName = "0.3-tv"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
