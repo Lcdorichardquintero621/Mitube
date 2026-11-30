@@ -365,6 +365,13 @@ fun App() {
     var showTrending by rememberSaveable { mutableStateOf(history.isEmpty()) }
     val trendingVisible = showTrending || history.isEmpty()
     var autoplay by rememberSaveable { mutableStateOf(true) }
+    val appVersion = remember {
+        try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
+        } catch (e: Throwable) {
+            "?"
+        }
+    }
     var tvPlayerOpen by rememberSaveable { mutableStateOf(false) }
     // Detecta Smart TV / TV box: modo televisión, leanback o equipo sin pantalla táctil
     val isTv = remember {
@@ -595,6 +602,8 @@ fun App() {
                     )
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = { doSearch() }) { Text("Ir") }
+                    Spacer(Modifier.width(12.dp))
+                    Text("v$appVersion", fontSize = 11.sp)
                 }
                 if (status.isNotEmpty()) Text(status, Modifier.padding(8.dp))
                 Spacer(Modifier.height(12.dp))
