@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mitube"
         minSdk = 21
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3-tv"
+        versionCode = 4
+        versionName = "0.4-tv"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,7 +34,7 @@ android {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
