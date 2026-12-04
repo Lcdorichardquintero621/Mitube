@@ -22,9 +22,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -541,8 +543,8 @@ fun App() {
         loadHomeNow()
     }
 
-    LaunchedEffect(trendingVisible) {
-        if (trendingVisible && PlayerState.homeSections.isEmpty()) loadHomeNow()
+    LaunchedEffect(Unit) {
+        if (PlayerState.homeSections.isEmpty()) loadHomeNow()
     }
 
     fun playNext() {
@@ -638,14 +640,8 @@ fun App() {
                 if (status.isNotEmpty()) Text(status, Modifier.padding(8.dp))
                 Spacer(Modifier.height(12.dp))
 
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 260.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (tvShowHome) {
-                        if (trendingVisible) {
+                val tvTrendingPart: LazyGridScope.() -> Unit = {
+                        run {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
                                     if (PlayerState.homeLoading) "Tendencias (cargando…)" else "Tendencias",
@@ -676,6 +672,8 @@ fun App() {
                                 }
                             }
                         }
+                }
+                val tvHistoryPart: LazyGridScope.() -> Unit = {
                         if (history.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Row(
@@ -699,6 +697,22 @@ fun App() {
                                     playVideo(h.title, h.url, h.thumb, h.uploader)
                                 }
                             }
+                        }
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 260.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (tvShowHome) {
+                        if (trendingVisible) {
+                            tvTrendingPart(this)
+                            tvHistoryPart(this)
+                        } else {
+                            tvHistoryPart(this)
+                            tvTrendingPart(this)
                         }
                     } else {
                         gridItems(PlayerState.results) { r ->
@@ -779,8 +793,8 @@ fun App() {
             // Inicio (más vistos solo si no hay historial o al pulsar el logo) o resultados de búsqueda
             val showHome = PlayerState.results.isEmpty() || query.isBlank()
             if (showHome) {
-                LazyColumn {
-                    if (trendingVisible) {
+                val trendingPart: LazyListScope.() -> Unit = {
+                    run {
                         item {
                             Text(
                                 if (PlayerState.homeLoading) "Tendencias (cargando…)" else "Tendencias",
@@ -813,6 +827,8 @@ fun App() {
                             }
                         }
                     }
+                }
+                val historyPart: LazyListScope.() -> Unit = {
                     if (history.isNotEmpty()) {
                         item {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -833,6 +849,15 @@ fun App() {
                                 playVideo(h.title, h.url, h.thumb, h.uploader)
                             }
                         }
+                    }
+                }
+                LazyColumn {
+                    if (trendingVisible) {
+                        trendingPart(this)
+                        historyPart(this)
+                    } else {
+                        historyPart(this)
+                        trendingPart(this)
                     }
                 }
             } else {
