@@ -3,6 +3,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -405,8 +406,8 @@ fun App(windowState: WindowState) {
         loadHomeNow()
     }
 
-    LaunchedEffect(trendingVisible) {
-        if (trendingVisible && homeSections.isEmpty()) loadHomeNow()
+    LaunchedEffect(Unit) {
+        if (homeSections.isEmpty()) loadHomeNow()
     }
 
     fun playNext() {
@@ -478,8 +479,8 @@ fun App(windowState: WindowState) {
                     // Inicio (más vistos solo si no hay historial o al pulsar el logo) o resultados de búsqueda
                     val showHome = results.isEmpty() || query.isBlank()
                     if (showHome) {
-                        LazyColumn {
-                            if (trendingVisible) {
+                        val trendingPart: LazyListScope.() -> Unit = {
+                            run {
                                 item {
                                     Text(
                                         if (homeLoading) "Tendencias (cargando…)" else "Tendencias",
@@ -512,6 +513,8 @@ fun App(windowState: WindowState) {
                                     }
                                 }
                             }
+                        }
+                        val historyPart: LazyListScope.() -> Unit = {
                             if (history.isNotEmpty()) {
                                 item {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -532,6 +535,15 @@ fun App(windowState: WindowState) {
                                         playVideo(h.title, h.url, h.thumb, h.uploader)
                                     }
                                 }
+                            }
+                        }
+                        LazyColumn {
+                            if (trendingVisible) {
+                                trendingPart(this)
+                                historyPart(this)
+                            } else {
+                                historyPart(this)
+                                trendingPart(this)
                             }
                         }
                     } else {
