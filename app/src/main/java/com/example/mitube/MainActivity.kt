@@ -68,8 +68,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -86,7 +90,7 @@ private object PlayerState {
     var hasVideo by mutableStateOf(false)
     var related by mutableStateOf<List<StreamInfoItem>>(emptyList())
     val played = mutableSetOf<String>()
-    var home by mutableStateOf<List<StreamInfoItem>>(emptyList())
+    var homeSections by mutableStateOf<List<HomeSection>>(emptyList())
     var homeLoading by mutableStateOf(false)
     var title by mutableStateOf("")
     var link by mutableStateOf("")
@@ -133,18 +137,44 @@ private suspend fun search(q: String): List<StreamInfoItem> = withContext(Dispat
     ex.initialPage.items.filterIsInstance<StreamInfoItem>()
 }
 
-private suspend fun loadHome(): List<StreamInfoItem> = withContext(Dispatchers.IO) {
+private class HomeSection(val title: String, val items: List<StreamInfoItem>)
+
+private suspend fun loadHomeSections(): List<HomeSection> = coroutineScope {
+    val year = Calendar.getInstance().get(Calendar.YEAR)
+    val defs = listOf(
+        Triple("Música", listOf("music"), "música más escuchada $year"),
+        Triple("Juegos", listOf("gaming", "game"), "videojuegos gameplay $year"),
+        Triple("Humor", listOf("comed", "funny", "humor"), "videos graciosos humor $year")
+    )
+    defs.map { (title, keys, query) ->
+        async(Dispatchers.IO) { HomeSection(title, loadSectionItems(keys, query)) }
+    }.awaitAll().filter { it.items.isNotEmpty() }
+}
+
+private fun loadSectionItems(keys: List<String>, query: String): List<StreamInfoItem> {
+    // 1) Si YouTube ofrece una lista oficial con ese tema, se usa
     try {
-        val ex = ServiceList.YouTube.kioskList.defaultKioskExtractor
-        ex.fetchPage()
-        val items = ex.initialPage.items.filterIsInstance<StreamInfoItem>()
-        if (items.isNotEmpty()) return@withContext items
-    } catch (e: Exception) {
-        // Si "Tendencias" no está disponible, se usa la búsqueda de abajo
+        val kl = ServiceList.YouTube.kioskList
+        val id = kl.availableKiosks.firstOrNull { k -> keys.any { k.contains(it, ignoreCase = true) } }
+        if (id != null) {
+            val ex = kl.getExtractorById(id, null)
+            ex.fetchPage()
+            val items = ex.initialPage.items.filterIsInstance<StreamInfoItem>()
+            if (items.isNotEmpty()) return items.take(12)
+        }
+    } catch (e: Throwable) {
+        // sigue con la búsqueda
     }
-    val se = ServiceList.YouTube.getSearchExtractor("éxitos más escuchados")
-    se.fetchPage()
-    se.initialPage.items.filterIsInstance<StreamInfoItem>().sortedByDescending { it.viewCount }
+    // 2) Si no, búsqueda por tema ordenada por número de vistas
+    return try {
+        val se = ServiceList.YouTube.getSearchExtractor(query)
+        se.fetchPage()
+        se.initialPage.items.filterIsInstance<StreamInfoItem>()
+            .sortedByDescending { it.viewCount }
+            .take(12)
+    } catch (e: Throwable) {
+        emptyList()
+    }
 }
 
 private fun viewsText(n: Long): String = when {
@@ -494,8 +524,8 @@ fun App() {
     fun loadHomeNow() {
         scope.launch {
             PlayerState.homeLoading = true
-            PlayerState.home = try {
-                loadHome()
+            PlayerState.homeSections = try {
+                loadHomeSections()
             } catch (e: Throwable) {
                 emptyList()
             }
@@ -512,7 +542,7 @@ fun App() {
     }
 
     LaunchedEffect(trendingVisible) {
-        if (trendingVisible && PlayerState.home.isEmpty()) loadHomeNow()
+        if (trendingVisible && PlayerState.homeSections.isEmpty()) loadHomeNow()
     }
 
     fun playNext() {
@@ -618,16 +648,31 @@ fun App() {
                         if (trendingVisible) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
-                                    if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                                    if (PlayerState.homeLoading) "Tendencias (cargando…)" else "Tendencias",
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            gridItems(PlayerState.home) { v ->
-                                val thumb = v.thumbnails.maxByOrNull { it.height }?.url
-                                val up = v.uploaderName ?: ""
-                                TvCard(v.name, up + viewsText(v.viewCount), thumb) {
-                                    playVideo(v.name, v.url, thumb, up)
+                            if (!PlayerState.homeLoading && PlayerState.homeSections.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("No se pudieron cargar las tendencias.")
+                                }
+                            }
+                            PlayerState.homeSections.forEach { sec ->
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        sec.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PlayGreen
+                                    )
+                                }
+                                gridItems(sec.items) { v ->
+                                    val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                                    val up = v.uploaderName ?: ""
+                                    TvCard(v.name, up + viewsText(v.viewCount), thumb) {
+                                        playVideo(v.name, v.url, thumb, up)
+                                    }
                                 }
                             }
                         }
@@ -738,22 +783,33 @@ fun App() {
                     if (trendingVisible) {
                         item {
                             Text(
-                                if (PlayerState.homeLoading) "Más vistos (cargando…)" else "Más vistos",
+                                if (PlayerState.homeLoading) "Tendencias (cargando…)" else "Tendencias",
                                 modifier = Modifier.padding(vertical = 6.dp),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        if (!PlayerState.homeLoading && PlayerState.home.isEmpty()) {
+                        if (!PlayerState.homeLoading && PlayerState.homeSections.isEmpty()) {
                             item {
-                                Text("No se pudieron cargar los vídeos más vistos.", Modifier.padding(8.dp))
+                                Text("No se pudieron cargar las tendencias.", Modifier.padding(8.dp))
                             }
                         }
-                        items(PlayerState.home) { v ->
-                            val thumb = v.thumbnails.maxByOrNull { it.height }?.url
-                            val up = v.uploaderName ?: ""
-                            VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
-                                playVideo(v.name, v.url, thumb, up)
+                        PlayerState.homeSections.forEach { sec ->
+                            item {
+                                Text(
+                                    sec.title,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PlayGreen
+                                )
+                            }
+                            items(sec.items) { v ->
+                                val thumb = v.thumbnails.maxByOrNull { it.height }?.url
+                                val up = v.uploaderName ?: ""
+                                VideoRow(v.name, up + viewsText(v.viewCount), thumb) {
+                                    playVideo(v.name, v.url, thumb, up)
+                                }
                             }
                         }
                     }
