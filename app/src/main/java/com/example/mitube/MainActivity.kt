@@ -143,40 +143,71 @@ private class HomeSection(val title: String, val items: List<StreamInfoItem>)
 
 private suspend fun loadHomeSections(): List<HomeSection> = coroutineScope {
     val year = Calendar.getInstance().get(Calendar.YEAR)
-    val defs = listOf(
-        Triple("Música", listOf("music"), "música más escuchada $year"),
-        Triple("Juegos", listOf("gaming", "game"), "videojuegos gameplay $year"),
-        Triple("Humor", listOf("comed", "funny", "humor"), "videos graciosos humor $year")
-    )
-    defs.map { (title, keys, query) ->
-        async(Dispatchers.IO) { HomeSection(title, loadSectionItems(keys, query)) }
+    topics(year).map { t ->
+        async(Dispatchers.IO) { HomeSection(t.title, loadSectionItems(t.keys, t.queries)) }
     }.awaitAll().filter { it.items.isNotEmpty() }
 }
 
-private fun loadSectionItems(keys: List<String>, query: String): List<StreamInfoItem> {
-    // 1) Si YouTube ofrece una lista oficial con ese tema, se usa
+private class Topic(val title: String, val keys: List<String>, val queries: List<String>)
+
+// Varias búsquedas por tema: cada vez se eligen otras, así el contenido cambia
+private fun topics(year: Int): List<Topic> = listOf(
+    Topic(
+        "Música", listOf("music"),
+        listOf(
+            "música más escuchada $year", "salsa $year", "reguetón $year", "cumbia $year",
+            "baladas románticas $year", "pop hits $year", "bachata $year", "rock en español",
+            "música para bailar $year", "mix música latina $year"
+        )
+    ),
+    Topic(
+        "Juegos", listOf("gaming", "game"),
+        listOf(
+            "videojuegos gameplay $year", "minecraft $year", "fortnite $year", "gta gameplay",
+            "roblox $year", "free fire $year", "ea fc $year", "call of duty gameplay",
+            "mejores juegos $year", "gameplay en español"
+        )
+    ),
+    Topic(
+        "Humor", listOf("comed", "funny", "humor"),
+        listOf(
+            "videos graciosos $year", "comedia stand up español", "bromas graciosas",
+            "memes videos $year", "mejores momentos graciosos", "chistes y humor",
+            "videos de risa", "caídas graciosas", "parodias $year", "humor en español"
+        )
+    )
+)
+
+private fun loadSectionItems(keys: List<String>, queries: List<String>): List<StreamInfoItem> {
+    val pool = ArrayList<StreamInfoItem>()
+    // 1) Si YouTube ofrece una lista oficial con ese tema, se suma
     try {
         val kl = ServiceList.YouTube.kioskList
         val id = kl.availableKiosks.firstOrNull { k -> keys.any { k.contains(it, ignoreCase = true) } }
         if (id != null) {
             val ex = kl.getExtractorById(id, null)
             ex.fetchPage()
-            val items = ex.initialPage.items.filterIsInstance<StreamInfoItem>()
-            if (items.isNotEmpty()) return items.take(12)
+            pool.addAll(ex.initialPage.items.filterIsInstance<StreamInfoItem>())
         }
     } catch (e: Throwable) {
-        // sigue con la búsqueda
+        // sigue con las búsquedas
     }
-    // 2) Si no, búsqueda por tema ordenada por número de vistas
-    return try {
-        val se = ServiceList.YouTube.getSearchExtractor(query)
-        se.fetchPage()
-        se.initialPage.items.filterIsInstance<StreamInfoItem>()
-            .sortedByDescending { it.viewCount }
-            .take(12)
-    } catch (e: Throwable) {
-        emptyList()
+    // 2) Dos búsquedas elegidas al azar entre muchas
+    for (query in queries.shuffled().take(2)) {
+        try {
+            val se = ServiceList.YouTube.getSearchExtractor(query)
+            se.fetchPage()
+            pool.addAll(se.initialPage.items.filterIsInstance<StreamInfoItem>())
+        } catch (e: Throwable) {
+            // si una búsqueda falla, se usan las demás
+        }
     }
+    // De lo más visto, se muestran 12 al azar
+    return pool.distinctBy { it.url }
+        .sortedByDescending { it.viewCount }
+        .take(24)
+        .shuffled()
+        .take(12)
 }
 
 private fun viewsText(n: Long): String = when {
